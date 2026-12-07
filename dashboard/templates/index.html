@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Smart 3-Cell BMS Real-Time Dashboard — STM32 NUCLEO-F401RE · FreeRTOS · EKF SoC · Pulse SoH" />
+  <title>Smart BMS Dashboard · STM32</title>
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <!-- Libraries (CDN) -->
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+
+  <!-- App styles -->
+  <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+<body>
+
+<div id="toast-container"></div>
+
+<div class="page-wrapper">
+
+  <!-- ── HEADER ──────────────────────────────────────────────────────────── -->
+  <header class="header">
+    <div class="logo">
+      <div class="logo-icon">⚡</div>
+      <div class="logo-text">
+        <h1>Smart BMS Dashboard</h1>
+        <span>STM32 NUCLEO-F401RE · Built-in RTOS (Cortex-M4F) · EKF SoC · Pulse SoH · OVP</span>
+      </div>
+    </div>
+
+    <div class="header-status">
+      <span class="status-dot" id="status-dot"></span>
+      <span id="status-text">Initialising…</span>
+      <span class="sim-badge" id="sim-badge">SIM MODE</span>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <span style="font-size:11px;color:var(--text-3);font-family:var(--mono)" id="last-update">—</span>
+    </div>
+  </header>
+
+  <!-- ── CONNECTION BAR ──────────────────────────────────────────────────── -->
+  <div class="connection-bar">
+    <input
+      id="port-select"
+      list="port-datalist"
+      placeholder="COM port (e.g. COM8)"
+      value="COM8"
+      autocomplete="off"
+      style="min-width:220px;font-family:var(--mono)"
+      title="Select a detected port from the list, or type any port name (e.g. COM8)"
+    />
+    <datalist id="port-datalist"></datalist>
+
+    <button class="btn btn-icon" id="btn-refresh" title="Refresh COM port list">↻</button>
+    <button class="btn btn-primary"  id="btn-connect">🔗 Connect</button>
+    <button class="btn btn-danger"   id="btn-disconnect" disabled>✕ Disconnect</button>
+
+    <div class="divider"></div>
+
+    <button class="btn" id="btn-start" disabled>▶ Start</button>
+    <button class="btn" id="btn-stop"  disabled>⏹ Stop</button>
+    <button class="btn" id="btn-pause-graphs">⏸ Pause Graphs</button>
+
+    <div class="divider"></div>
+
+    <button class="btn btn-sm" id="btn-clear-log">🗑 Clear Log</button>
+  </div>
+
+  <!-- ── METRIC CARDS ─────────────────────────────────────────────────────── -->
+  <div class="section-title">Live Telemetry</div>
+
+  <div class="metrics-grid">
+
+    <!-- Voltage -->
+    <div class="metric-card" style="--accent-color: var(--cyan)">
+      <div class="metric-label">⚡ Voltage</div>
+      <div>
+        <span class="metric-value" id="val-voltage">—</span>
+        <span class="metric-unit">V</span>
+      </div>
+      <div class="metric-sub">INA219 bus + shunt</div>
+    </div>
+
+    <!-- Current -->
+    <div class="metric-card" style="--accent-color: var(--purple)">
+      <div class="metric-label">⟳ Current</div>
+      <div>
+        <span class="metric-value" id="val-current">—</span>
+        <span class="metric-unit">A</span>
+      </div>
+      <div class="metric-sub">Discharge positive</div>
+    </div>
+
+    <!-- Temperature -->
+    <div class="metric-card" style="--accent-color: var(--orange)">
+      <div class="metric-label">🌡 Temperature</div>
+      <div>
+        <span class="metric-value" id="val-temp">—</span>
+        <span class="metric-unit">°C</span>
+      </div>
+      <div class="metric-sub">NTC · PA0 · 10k β=3950</div>
+    </div>
+
+    <!-- SoC circular ring -->
+    <div class="metric-card soc-card" style="--accent-color: var(--green)">
+      <div class="soc-ring-wrap">
+        <svg viewBox="0 0 100 100">
+          <circle class="soc-ring-bg"   cx="50" cy="50" r="45" />
+          <circle class="soc-ring-fill" cx="50" cy="50" r="45" id="soc-ring-fill" />
+        </svg>
+        <div class="soc-center">
+          <span class="soc-pct" id="soc-pct">—</span>
+          <span class="soc-pct-label">SoC %</span>
+        </div>
+      </div>
+      <div class="soc-details">
+        <div class="metric-label">State of Charge</div>
+        <div class="metric-value" id="val-soc" style="font-size:20px">—</div>
+        <div class="soc-bar-wrap">
+          <div class="soc-bar-bg">
+            <div class="soc-bar-fill" id="soc-bar-fill" style="width:0%"></div>
+          </div>
+        </div>
+        <div class="metric-sub">EKF · OCV + Coulomb</div>
+      </div>
+    </div>
+
+    <!-- SoH -->
+    <div class="metric-card" style="--accent-color: var(--blue)">
+      <div class="metric-label">❤ State of Health</div>
+      <div>
+        <span class="metric-value" id="val-soh">N/A</span>
+        <span class="metric-unit" id="soh-unit">%</span>
+      </div>
+      <div class="metric-sub">Pulse · R0 method</div>
+    </div>
+
+    <!-- R0 -->
+    <div class="metric-card" style="--accent-color: var(--green)">
+      <div class="metric-label">Ω Internal R₀</div>
+      <div>
+        <span class="metric-value" id="val-r0">N/A</span>
+        <span class="metric-unit">mΩ</span>
+      </div>
+      <div class="metric-sub">Cell only (fixture subtracted)</div>
+    </div>
+
+    <!-- SoH Relative -->
+    <div class="metric-card" style="--accent-color: var(--cyan)">
+      <div class="metric-label">↗ Relative SoH</div>
+      <div>
+        <span class="metric-value" id="val-sohrel">N/A</span>
+        <span class="metric-unit">%</span>
+      </div>
+      <div class="metric-sub">vs. first measurement</div>
+    </div>
+
+    <!-- Active Battery -->
+    <div class="metric-card" style="--accent-color: var(--yellow)">
+      <div class="metric-label">🔋 Active Cell</div>
+      <div>
+        <span class="metric-value" id="val-bat" style="font-size:22px">—</span>
+      </div>
+      <div class="metric-sub">BAT · gate switch</div>
+    </div>
+
+  </div><!-- /metrics-grid -->
+
+  <!-- ── BATTERY VISUALIZATION ────────────────────────────────────────────── -->
+  <div class="section-title">3-Cell Battery Pack</div>
+
+  <div class="battery-section">
+    <div class="battery-cells">
+
+      <!-- Cell 1 -->
+      <div class="card cell-card" id="cell-1">
+        <div class="cell-number">Cell 1 — BAT=1</div>
+        <div style="text-align:center">
+          <svg class="cell-icon" viewBox="0 0 56 90" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="16" y="0" width="24" height="8" rx="3" fill="#1a2d4a"/>
+            <rect x="2" y="10" width="52" height="76" rx="6" fill="#0f1829" stroke="#1a2d4a" stroke-width="2"/>
+            <rect x="8" y="18" width="40" height="58" rx="4" fill="#1a2d4a" id="cell-fill-1"/>
+          </svg>
+        </div>
+        <div style="text-align:center">
+          <div class="cell-badge cell-inactive-badge">○ Standby</div>
+        </div>
+      </div>
+
+      <!-- Cell 2 -->
+      <div class="card cell-card" id="cell-2">
+        <div class="cell-number">Cell 2 — BAT=2</div>
+        <div style="text-align:center">
+          <svg class="cell-icon" viewBox="0 0 56 90" fill="none">
+            <rect x="16" y="0" width="24" height="8" rx="3" fill="#1a2d4a"/>
+            <rect x="2" y="10" width="52" height="76" rx="6" fill="#0f1829" stroke="#1a2d4a" stroke-width="2"/>
+            <rect x="8" y="18" width="40" height="58" rx="4" fill="#1a2d4a" id="cell-fill-2"/>
+          </svg>
+        </div>
+        <div style="text-align:center">
+          <div class="cell-badge cell-inactive-badge">○ Standby</div>
+        </div>
+      </div>
+
+      <!-- Cell 3 -->
+      <div class="card cell-card" id="cell-3">
+        <div class="cell-number">Cell 3 — BAT=3</div>
+        <div style="text-align:center">
+          <svg class="cell-icon" viewBox="0 0 56 90" fill="none">
+            <rect x="16" y="0" width="24" height="8" rx="3" fill="#1a2d4a"/>
+            <rect x="2" y="10" width="52" height="76" rx="6" fill="#0f1829" stroke="#1a2d4a" stroke-width="2"/>
+            <rect x="8" y="18" width="40" height="58" rx="4" fill="#1a2d4a" id="cell-fill-3"/>
+          </svg>
+        </div>
+        <div style="text-align:center">
+          <div class="cell-badge cell-inactive-badge">○ Standby</div>
+        </div>
+      </div>
+
+    </div><!-- /battery-cells -->
+
+    <!-- System state bar -->
+    <div class="system-state-bar">
+      <div class="state-item">
+        <span class="state-label">System State</span>
+        <div id="system-state-badge" class="state-badge boot">Boot Safe</div>
+      </div>
+      <div class="state-item">
+        <span class="state-label">Active Battery</span>
+        <span class="state-value" id="active-bat-val">—</span>
+      </div>
+      <div class="state-item">
+        <span class="state-label">FLT Register</span>
+        <span class="state-value" style="font-family:var(--mono)" id="flt-hex">0x00</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── CHARTS ───────────────────────────────────────────────────────────── -->
+  <div class="charts-header">
+    <div class="section-title" style="margin-bottom:0;flex:1">Real-Time Graphs · 60-Second Rolling Window</div>
+    <div class="chart-controls">
+      <button class="btn btn-sm" id="btn-pause-graphs" style="display:none">⏸</button>
+    </div>
+  </div>
+
+  <div class="charts-section">
+    <div class="charts-grid">
+
+      <!-- Voltage -->
+      <div class="chart-card">
+        <div class="chart-title">
+          <div class="chart-dot" style="background:var(--cyan)"></div>
+          Voltage (V)
+        </div>
+        <div class="chart-canvas-wrap">
+          <div class="chart-paused-overlay">PAUSED</div>
+          <canvas id="chart-voltage"></canvas>
+        </div>
+      </div>
+
+      <!-- Current -->
+      <div class="chart-card">
+        <div class="chart-title">
+          <div class="chart-dot" style="background:var(--purple)"></div>
+          Current (A)
+        </div>
+        <div class="chart-canvas-wrap">
+          <div class="chart-paused-overlay">PAUSED</div>
+          <canvas id="chart-current"></canvas>
+        </div>
+      </div>
+
+      <!-- Temperature -->
+      <div class="chart-card">
+        <div class="chart-title">
+          <div class="chart-dot" style="background:var(--orange)"></div>
+          Temperature (°C)
+        </div>
+        <div class="chart-canvas-wrap">
+          <div class="chart-paused-overlay">PAUSED</div>
+          <canvas id="chart-temp"></canvas>
+        </div>
+      </div>
+
+      <!-- SoC -->
+      <div class="chart-card">
+        <div class="chart-title">
+          <div class="chart-dot" style="background:var(--green)"></div>
+          State of Charge (%)
+        </div>
+        <div class="chart-canvas-wrap">
+          <div class="chart-paused-overlay">PAUSED</div>
+          <canvas id="chart-soc"></canvas>
+        </div>
+      </div>
+
+      <!-- SoH — hidden until first valid reading -->
+      <div class="chart-card hidden" id="soh-chart-card" style="grid-column: 1 / -1;">
+        <div class="chart-title">
+          <div class="chart-dot" style="background:var(--blue)"></div>
+          State of Health (%)
+          <span style="font-size:10px;color:var(--text-3);margin-left:8px">· Only shown when pulse test provides valid SoH</span>
+        </div>
+        <div class="chart-canvas-wrap">
+          <div class="chart-paused-overlay">PAUSED</div>
+          <canvas id="chart-soh"></canvas>
+        </div>
+      </div>
+
+    </div><!-- /charts-grid -->
+  </div>
+
+  <!-- ── BOTTOM SECTION ───────────────────────────────────────────────────── -->
+  <div class="bottom-grid">
+
+    <!-- LEFT: Pulse Test only (RTOS panel removed) -->
+    <div style="display:flex;flex-direction:column;gap:12px">
+
+      <!-- Pulse Test -->
+      <div class="card pulse-card">
+        <div class="pulse-header">
+          <div class="section-title" style="margin-bottom:0;flex:1">SoH Pulse Test Data</div>
+          <span class="pulse-status" id="pulse-status">Awaiting pulse…</span>
+        </div>
+
+        <div style="overflow-x:auto">
+          <table class="pulse-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Vpre</th>
+                <th>Ipre</th>
+                <th>Vp</th>
+                <th>Ip</th>
+                <th>ΔV</th>
+                <th>ΔI</th>
+                <th>Rtot (mΩ)</th>
+              </tr>
+            </thead>
+            <tbody id="pulse-tbody">
+              <tr>
+                <td colspan="8" style="text-align:center;color:var(--text-3);padding:16px">
+                  No pulse data yet. Pulse test runs every 30 seconds.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Result box -->
+        <div class="result-box" id="pulse-result-box" style="display:none">
+          <div>
+            <div class="result-item-label">Samples (n)</div>
+            <div class="result-item-value" id="res-n">—</div>
+          </div>
+          <div>
+            <div class="result-item-label">Rtot (mΩ) — total path</div>
+            <div class="result-item-value" id="res-rtot">—</div>
+          </div>
+          <div>
+            <div class="result-item-label">R0 (mΩ) — cell only</div>
+            <div class="result-item-value" id="res-r0">—</div>
+          </div>
+          <div style="grid-column: 1 / -1; display:flex; justify-content:space-between; align-items:center">
+            <div>
+              <div class="result-item-label">SoH from pulse</div>
+              <div class="result-item-value" id="res-soh">N/A</div>
+            </div>
+            <div style="font-size:10px;color:var(--text-3);text-align:right">
+              <span id="pulse-result-ts"></span><br/>
+              Rtot = cell R0 + fixture (≈3650 mΩ: holder + wires + breadboard + FET Rds).<br/>
+              SoH = n/a when pack isolated or no valid pulse yet.
+            </div>
+          </div>
+        </div><!-- /result-box -->
+      </div><!-- /pulse-card -->
+
+    </div><!-- /left column -->
+
+    <!-- RIGHT: Fault Monitor + System Log -->
+    <div class="bottom-grid-right">
+
+      <!-- Fault Monitor -->
+      <div class="card fault-card">
+        <div class="fault-header-row">
+          <div class="section-title" style="margin-bottom:0">Fault Monitor</div>
+          <div id="overall-status" class="state-badge ok">🟢 No Active Faults</div>
+        </div>
+
+        <div class="fault-grid">
+
+          <div class="fault-item" data-fault-bit="0x01">
+            <div class="fault-led"></div>
+            <span class="fault-name">Overcurrent</span>
+            <span class="fault-bit">0x01</span>
+          </div>
+
+          <div class="fault-item" data-fault-bit="0x02">
+            <div class="fault-led"></div>
+            <span class="fault-name">Overtemperature (&gt;27°C)</span>
+            <span class="fault-bit">0x02</span>
+          </div>
+
+          <div class="fault-item" data-fault-bit="0x04">
+            <div class="fault-led"></div>
+            <span class="fault-name">Undervoltage (&lt;2.70V)</span>
+            <span class="fault-bit">0x04</span>
+          </div>
+
+          <div class="fault-item" data-fault-bit="0x08">
+            <div class="fault-led"></div>
+            <span class="fault-name">Low SoC</span>
+            <span class="fault-bit">0x08</span>
+          </div>
+
+          <div class="fault-item" data-fault-bit="0x10">
+            <div class="fault-led"></div>
+            <span class="fault-name">Injected Fault (Button)</span>
+            <span class="fault-bit">0x10</span>
+          </div>
+
+          <div class="fault-item" data-fault-bit="0x20">
+            <div class="fault-led"></div>
+            <span class="fault-name">Sensor Fault (INA219/NTC)</span>
+            <span class="fault-bit">0x20</span>
+          </div>
+
+          <div class="fault-item" data-fault-bit="0x40">
+            <div class="fault-led"></div>
+            <span class="fault-name">All Batteries Depleted</span>
+            <span class="fault-bit">0x40</span>
+          </div>
+
+          <div class="fault-item" data-fault-bit="0x80">
+            <div class="fault-led"></div>
+            <span class="fault-name">Overvoltage OVP (&gt;3.40V)</span>
+            <span class="fault-bit">0x80</span>
+          </div>
+
+        </div><!-- /fault-grid -->
+
+        <!-- Fault event timeline -->
+        <div style="margin-top:12px">
+          <div style="font-size:11px;color:var(--text-2);font-weight:600;margin-bottom:6px;letter-spacing:.05em">FAULT EVENT HISTORY</div>
+          <div class="fault-events" id="fault-events">
+            <div style="font-size:11px;color:var(--text-3);padding:6px">No fault events recorded.</div>
+          </div>
+        </div>
+      </div><!-- /fault-card -->
+
+      <!-- System Event Log -->
+      <div class="card syslog-card">
+        <div class="syslog-header">
+          <div class="section-title" style="margin-bottom:0;flex:1">System Event Log</div>
+        </div>
+        <div id="syslog">
+          <div class="log-entry">
+            <span class="log-ts">—</span>
+            <span class="log-type-badge log-type-info">INFO</span>
+            <span class="log-msg">Waiting for STM32 connection…</span>
+          </div>
+        </div>
+      </div>
+
+    </div><!-- /right column -->
+  </div><!-- /bottom-grid -->
+
+  <!-- ── SERIAL CONSOLE ───────────────────────────────────────────────────── -->
+  <div class="console-section">
+    <div class="console-toggle">
+      <span class="console-toggle-label">
+        <span style="font-family:var(--mono);color:var(--cyan)">▸</span>
+        Serial Console
+        <span style="font-size:10px;color:var(--text-3)">(all raw UART messages)</span>
+      </span>
+      <span class="console-arrow">▼</span>
+    </div>
+
+    <div class="console-body">
+      <div class="console-toolbar">
+        <div class="console-filter">
+          <button class="filter-btn active" data-filter="all">All</button>
+          <button class="filter-btn" data-filter="telemetry">Telemetry</button>
+          <button class="filter-btn" data-filter="pulse">Pulse</button>
+          <button class="filter-btn" data-filter="result">Result</button>
+          <button class="filter-btn" data-filter="system">System</button>
+          <button class="filter-btn" data-filter="error">Errors</button>
+        </div>
+        <div style="margin-left:auto;display:flex;gap:8px">
+          <button class="btn btn-sm filter-btn active" id="btn-autoscroll">↓ Auto-scroll</button>
+          <button class="btn btn-sm" id="btn-clear-console">🗑 Clear</button>
+        </div>
+      </div>
+      <div id="console-output">
+        <div class="console-line">
+          <span class="con-ts">—</span>
+          <span class="con-tag con-tag-sys">[SYS]</span>
+          <span class="con-raw">Console ready. Connect to STM32 to see output.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div><!-- /page-wrapper -->
+
+<!-- App scripts -->
+<script src="/static/js/charts.js"></script>
+<script src="/static/js/dashboard.js"></script>
+
+</body>
+</html>
