@@ -1,0 +1,5 @@
+# Core dependencies
+# Flask 2.x is required (tested with 2.0.1+)
+flask>=2.0.1
+flask-socketio>=5.3.0
+pyserial>=3.5
