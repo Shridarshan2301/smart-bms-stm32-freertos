@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+Debug/
+Release/
+*.elf
+*.bin
+*.hex
+*.map
+.DS_Store
